@@ -3,330 +3,128 @@
 #include <Adafruit_SSD1306.h>
 #include <Adafruit_ADS1X15.h>
 
-// =====================================================
 // OLED
-// =====================================================
 #define SCREEN_WIDTH 128
 #define SCREEN_HEIGHT 64
-#define OLED_RESET -1
-
+#define OLED_RESET   -1
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 
-// =====================================================
 // ADS1115
-// =====================================================
 Adafruit_ADS1115 ads;
 
-// =====================================================
-// MOSFET / DRIVER CONTROL
-// =====================================================
-#define MCON 5
+// MOSFET
+#define mcon 5
 
-// =====================================================
-// CALIBRATION
-// =====================================================
-
-// ACS758-050B
-// 40 mV/A = 0.040 V/A
-const float sensitivity = 0.040;
-
-// Current calibration correction
-const float correctionFactor = 1.071;
-
-// Your measured voltage calibration
-const float voltageCalibration = 1.035;
-
-// Desired runtime
+// Calibration
+const float sensitivity      = 0.040;   // 40 mV/A
+const float correctionFactor = 0.42;    // start with 1.00, we will fine-tune
+const float dividerRatio     = 1.035;
 const float desiredRuntimeHours = 6.0;
 
-// ADS1115 GAIN_TWOTHIRDS
-// ±6.144 V range
-// 0.1875 mV per bit
-const float ADS_LSB = 0.0001875;
+// Correct LSB for GAIN_TWOTHIRDS
+const float ADS_LSB_mV = 0.1875;
 
-// =====================================================
-// ACS758 ZERO CURRENT VOLTAGE
-// =====================================================
-float QOV = 0;
+float QOV = 0.0;
 
-
-// =====================================================
-// SETUP
-// =====================================================
 void setup() {
-
   Serial.begin(115200);
-  delay(500);
+  Serial.println("USB Power Monitor starting...");
 
-  Serial.println();
-  Serial.println("================================");
-  Serial.println("   USB POWER MONITOR");
-  Serial.println("================================");
+  pinMode(mcon, OUTPUT);
+  digitalWrite(mcon, LOW);
 
-  // MOSFET/driver control
-  pinMode(MCON, OUTPUT);
-  digitalWrite(MCON, LOW);
-
-  // I2C
   Wire.begin();
 
-  // ---------------------------------------------------
-  // OLED
-  // ---------------------------------------------------
   if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
-
     Serial.println("OLED not found!");
-
     while (1);
   }
-
   display.clearDisplay();
   display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE);
-
   display.setCursor(0, 0);
-  display.println("USB Power Monitor");
-
+  display.println("bps explore");
   display.setCursor(0, 16);
+  display.println("USB Power Monitor");
+  display.setCursor(0, 34);
   display.println("Initializing...");
-
   display.display();
 
-  // ---------------------------------------------------
-  // ADS1115
-  // ---------------------------------------------------
   if (!ads.begin()) {
-
     Serial.println("ADS1115 not found!");
-
-    display.clearDisplay();
-    display.setCursor(0, 0);
-    display.println("ADS1115 ERROR");
-    display.display();
-
     while (1);
   }
+  ads.setGain(GAIN_TWOTHIRDS);   // ±6.144 V → 0.1875 mV/bit
 
-  // ±6.144 V
-  ads.setGain(GAIN_TWOTHIRDS);
-
-  Serial.println("ADS1115 detected");
-  Serial.println("Gain: GAIN_TWOTHIRDS");
-  Serial.println("LSB: 0.1875 mV");
-
-  // ---------------------------------------------------
-  // ACS758 ZERO CURRENT CALIBRATION
-  // ---------------------------------------------------
-
-  Serial.println();
-  Serial.println("Calibrating ACS758...");
-  Serial.println("MAKE SURE NO LOAD CURRENT IS FLOWING.");
-
-  delay(2000);
-
+  // Calibrate QOV with CORRECT LSB
   long sum = 0;
-
-  const int samples = 200;
-
-  for (int i = 0; i < samples; i++) {
-
-    int16_t rawI = ads.readADC_SingleEnded(1);
-
-    sum += rawI;
-
+  for (int i = 0; i < 100; i++) {
+    sum += ads.readADC_SingleEnded(1);
     delay(5);
   }
-
-  float averageRaw = sum / (float)samples;
-
-  QOV = averageRaw * ADS_LSB;
-
-  Serial.print("Average ADC: ");
-  Serial.println(averageRaw);
-
-  Serial.print("QOV = ");
+  QOV = (sum / 100.0) * ADS_LSB_mV / 1000.0;   // now correct
+  Serial.print("QOV (real zero-current): ");
   Serial.print(QOV, 4);
-  Serial.println(" V");
-
-  // ---------------------------------------------------
-  // READY
-  // ---------------------------------------------------
+  Serial.println(" V");   // should now be ~2.50 – 2.60 V
 
   display.clearDisplay();
-
   display.setCursor(0, 0);
-  display.println("USB Power Monitor");
-
+  display.println("bps - USB Monitor");
   display.setCursor(0, 16);
-  display.println("ADS1115 READY");
-
-  display.setCursor(0, 28);
-  display.print("QOV: ");
-  display.print(QOV, 3);
-  display.println("V");
-
+  display.println("Ready.");
   display.display();
-
-  delay(2000);
+  delay(1500);
 }
 
-
-// =====================================================
-// LOOP
-// =====================================================
 void loop() {
+  
+  digitalWrite(mcon, HIGH);
 
-  // ===================================================
-  // TURN OUTPUT ON
-  // ===================================================
-
-  digitalWrite(MCON, HIGH);
-
-  delay(10);
-
-  // ===================================================
-  // VOLTAGE MEASUREMENT
-  // A0 = DIRECT 5.2 V INPUT
-  // ===================================================
-
+  // Voltage (A0)
   int16_t rawV = ads.readADC_SingleEnded(0);
+  float sensorVoltage = rawV * ADS_LSB_mV / 1000.0;
+  float actualVoltage = sensorVoltage * dividerRatio;
 
-  float measuredVoltage = rawV * ADS_LSB;
-
-  // Apply your measured calibration
-  float actualVoltage = measuredVoltage * voltageCalibration;
-
-
-  // ===================================================
-  // CURRENT MEASUREMENT
-  // A1 = ACS758
-  // ===================================================
-
+  // Current (A1)
   int16_t rawI = ads.readADC_SingleEnded(1);
+  float currentVoltage = rawI * ADS_LSB_mV / 1000.0;
+  float delta = currentVoltage - QOV;
+  float current = (delta / sensitivity) * correctionFactor;
 
-  float currentVoltage = rawI * ADS_LSB;
+  current = -current;   // flip direction
 
-  // Difference from zero-current voltage
-  float deltaVoltage = currentVoltage - QOV;
+  if (abs(current) < 0.020) current = 0.0;   // slightly tighter noise floor
 
-  // Convert voltage difference to current
-  float current = deltaVoltage / sensitivity;
-
-  // Calibration correction
-  current = current * correctionFactor;
-
-
-  // ===================================================
-  // SMALL CURRENT NOISE FILTER
-  // ===================================================
-
-  if (fabs(current) < 0.03) {
-
-    current = 0.0;
+  if (current >= 5.0) {
+    digitalWrite(mcon, LOW);
+    Serial.println("⚠ High current! Output OFF");
   }
-
-
-  // ===================================================
-  // POWER
-  // ===================================================
 
   float power = actualVoltage * current;
+  float estimated_mAh = abs(current) * 1000.0 * desiredRuntimeHours;
 
-
-  // ===================================================
-  // ESTIMATED BATTERY CAPACITY
-  // ===================================================
-
-  float estimated_mAh =
-      fabs(current) * 1000.0 * desiredRuntimeHours;
-
-
-  // ===================================================
-  // OVERCURRENT PROTECTION
-  // ===================================================
-
-  if (fabs(current) >= 5.0) {
-
-    digitalWrite(MCON, LOW);
-
-    Serial.println();
-    Serial.println("!!! OVERCURRENT !!!");
-    Serial.println("Output switched OFF.");
-
-    power = 0;
-  }
-
-
-  // ===================================================
   // OLED
-  // ===================================================
-
   display.clearDisplay();
-
-  display.setTextSize(1);
-
   display.setCursor(0, 0);
-  display.println("USB Power Monitor");
-
-  // Voltage
+  display.println("bps - USB Monitor");
   display.setCursor(0, 16);
-  display.print("V: ");
-  display.print(actualVoltage, 2);
-  display.println(" V");
-
-  // Current
-  display.setCursor(0, 27);
-  display.print("I: ");
-  display.print(current * 1000.0, 0);
-  display.println(" mA");
-
-  // Power
-  display.setCursor(0, 38);
-  display.print("P: ");
-  display.print(power, 2);
-  display.println(" W");
-
-  // Battery
-  display.setCursor(0, 50);
-  display.print("6h: ");
-  display.print((int)estimated_mAh);
-  display.println(" mAh");
-
+  display.print("V: "); display.print(actualVoltage, 2); display.println(" V");
+  display.setCursor(0, 26);
+  display.print("I: "); display.print(abs(current)*1000.0, 0); display.println(" mA");
+  display.setCursor(0, 36);
+  display.print("P: "); display.print(power, 2); display.println(" W");
+  display.setCursor(0, 48);
+  display.print("Est: "); display.print((int)estimated_mAh); display.println(" mAh");
+  // display.setCursor(0, 58);
+  // display.println("bps explore");
   display.display();
 
-
-  // ===================================================
-  // SERIAL DEBUG
-  // ===================================================
-
-  Serial.print("RAW V: ");
-  Serial.print(rawV);
-
-  Serial.print("\tADC V: ");
-  Serial.print(measuredVoltage, 3);
-
-  Serial.print("\tVoltage: ");
-  Serial.print(actualVoltage, 2);
-  Serial.print(" V");
-
-  Serial.print("\tRAW I: ");
-  Serial.print(rawI);
-
-  Serial.print("\tACS V: ");
-  Serial.print(currentVoltage, 3);
-
-  Serial.print("\tCurrent: ");
-  Serial.print(current * 1000.0, 0);
-  Serial.print(" mA");
-
-  Serial.print("\tPower: ");
-  Serial.print(power, 2);
-  Serial.print(" W");
-
-  Serial.print("\t6h: ");
-  Serial.print((int)estimated_mAh);
+  // Serial
+  Serial.print("V: "); Serial.print(actualVoltage, 2);
+  Serial.print(" V  |  I: "); Serial.print(current * 1000.0, 0);
+  Serial.print(" mA  |  P: "); Serial.print(power, 2);
+  Serial.print(" W  |  Est: "); Serial.print((int)estimated_mAh);
   Serial.println(" mAh");
-
 
   delay(1000);
 }
