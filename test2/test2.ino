@@ -13,19 +13,20 @@ Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 Adafruit_ADS1115 ads;
 
 // MOSFET control pin
-#define mcon 4
+#define mcon 5
 
 // Calibration Constants
 const float sensitivity = 0.04; // 40 mV/A for ACS758-050B
 const float correctionFactor = 1.071; // Manual calibration factor
-const float dividerRatio = 2.03;  // Voltage divider ratio
+const float dividerRatio = 1.035;  // Voltage divider ratio
 const float desiredRuntimeHours = 6.0;
 
 // Global: Zero current output voltage of ACS758
 float QOV = 0;
 
 void setup() {
-  Serial.begin(9600);
+  Serial.begin(115200);
+  Serial.print("starting");
   pinMode(mcon, OUTPUT);
   digitalWrite(mcon, LOW);
 
@@ -56,12 +57,13 @@ void setup() {
     display.display();
     while (1);
   }
-  ads.setGain(GAIN_ONE); // ±4.096V range (1 bit = 125 µV)
+  ads.setGain(GAIN_TWOTHIRDS); // ±6.144V
+ // ±4.096V range (1 bit = 125 µV)
 
   // Calibrate ACS758 zero-current voltage (QOV)
   long sum = 0;
   for (int i = 0; i < 100; i++) {
-    sum += ads.readADC_SingleEnded(0); // A0 for ACS758
+    sum += ads.readADC_SingleEnded(1); // A1 for ACS758
     delay(5);
   }
   QOV = (sum / 100.0) * 0.125 / 1000.0; // Convert to volts
@@ -82,13 +84,14 @@ void setup() {
 void loop() {
   digitalWrite(mcon, HIGH); // Turn ON output
 
-  // Read voltage divider (A2)
-  int16_t rawV = ads.readADC_SingleEnded(2);
-  float sensorVoltage = rawV * 0.125 / 1000.0; // mV to V
+  // Read voltage divider (A0)
+  int16_t rawV = ads.readADC_SingleEnded(0);
+  float sensorVoltage = rawV * 0.1875 / 1000.0; // V
+ // mV to V
   float actualVoltage = sensorVoltage * dividerRatio;
 
-  // Read current sensor (A0)
-  int16_t rawI = ads.readADC_SingleEnded(0);
+  // Read current sensor (A1)
+  int16_t rawI = ads.readADC_SingleEnded(1);
   float currentVoltage = rawI * 0.125 / 1000.0; // mV to V
   float delta = currentVoltage - QOV;
   float current = (delta / sensitivity) * correctionFactor;
@@ -103,6 +106,7 @@ void loop() {
 
   float power = actualVoltage * current;
   float estimated_mAh = abs(current) * 1000.0 * desiredRuntimeHours;
+  delay(2); // small pause between OLED and ADS calls
 
   // --- OLED Display ---
   display.clearDisplay();
