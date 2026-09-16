@@ -52,6 +52,9 @@ void setup() {
 
   if (!ads.begin()) {
     Serial.println("ADS1115 not found!");
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.println("ADS1115 not found!");
     while (1);
   }
   ads.setGain(GAIN_TWOTHIRDS);   // ±6.144 V → 0.1875 mV/bit
